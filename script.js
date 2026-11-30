@@ -18,6 +18,19 @@ const DEFAULT_SETTINGS = {
   livePreview: true
 };
 
+const AUTO_PAIRS = {
+  '{': '}',
+  '(': ')',
+  '[': ']',
+  '"': '"',
+  "'": "'"
+};
+
+const VOID_TAGS = new Set([
+  'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+  'link', 'meta', 'param', 'source', 'track', 'wbr'
+]);
+
 const state = {
   projects: [],
   currentProject: null,
@@ -87,8 +100,32 @@ function mountDirectEditor() {
   ta.style.tabSize = String(state.settings.tabSize);
   ta.style.whiteSpace = state.settings.wordWrap ? 'pre-wrap' : 'pre';
 
-  ta.addEventListener('input', () => {
+  ta.addEventListener('input', (e) => {
     if (isSyncingDoc) return;
+
+    if (state.settings.autoClose && e.inputType === 'insertText' && e.data) {
+      const pos = ta.selectionStart;
+      const val = ta.value;
+
+      if (AUTO_PAIRS[e.data]) {
+        const closer = AUTO_PAIRS[e.data];
+        isSyncingDoc = true;
+        ta.value = val.slice(0, pos) + closer + val.slice(pos);
+        ta.setSelectionRange(pos, pos);
+        isSyncingDoc = false;
+      } else if (e.data === '>') {
+        const before = val.slice(0, pos);
+        const tagMatch = before.match(/<([a-zA-Z][a-zA-Z0-9-]*)[^/>]*>$/);
+        if (tagMatch && !VOID_TAGS.has(tagMatch[1].toLowerCase())) {
+          const closingTag = `</${tagMatch[1]}>`;
+          isSyncingDoc = true;
+          ta.value = val.slice(0, pos) + closingTag + val.slice(pos);
+          ta.setSelectionRange(pos, pos);
+          isSyncingDoc = false;
+        }
+      }
+    }
+
     onCodeChanged(ta.value);
   });
 
