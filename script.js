@@ -1,49 +1,3 @@
-/**
- * RHN Code Studio — Main Application Controller
- * Integrates CodeMirror 6, Multi-File Tabs, IndexedDB Auto-Save,
- * Live Preview, Error Diagnostics with Quick Fix, Prettier Formatting, and PWA.
- */
-
-import { EditorState, Compartment, StateEffect, StateField } from 'https://esm.sh/@codemirror/state@6.4.1';
-import {
-  EditorView,
-  keymap,
-  lineNumbers,
-  highlightActiveLine,
-  highlightActiveLineGutter,
-  drawSelection,
-  rectangularSelection,
-  Decoration
-} from 'https://esm.sh/@codemirror/view@6.34.1';
-import {
-  defaultKeymap,
-  history,
-  historyKeymap,
-  indentWithTab,
-  undo,
-  redo
-} from 'https://esm.sh/@codemirror/commands@6.7.1';
-import {
-  syntaxHighlighting,
-  defaultHighlightStyle,
-  indentOnInput,
-  bracketMatching,
-  foldGutter,
-  foldKeymap,
-  indentUnit
-} from 'https://esm.sh/@codemirror/language@6.10.3';
-import {
-  autocompletion,
-  completionKeymap,
-  closeBrackets,
-  closeBracketsKeymap
-} from 'https://esm.sh/@codemirror/autocomplete@6.18.3';
-import { searchKeymap, openSearchPanel, highlightSelectionMatches } from 'https://esm.sh/@codemirror/search@6.5.8';
-import { html, autoCloseTags } from 'https://esm.sh/@codemirror/lang-html@6.4.9';
-import { css } from 'https://esm.sh/@codemirror/lang-css@6.3.1';
-import { javascript } from 'https://esm.sh/@codemirror/lang-javascript@6.2.2';
-import { oneDark } from 'https://esm.sh/@codemirror/theme-one-dark@6.1.2';
-
 import { studioDB, createStarterProject } from './js/db.js';
 import { analyzeCode } from './js/linter.js';
 import { buildPreviewDocument } from './js/preview.js';
@@ -54,38 +8,9 @@ import {
   exportProjectAsZip
 } from './js/fileManager.js';
 
-const setDiagnosticsEffect = StateEffect.define();
-
-const diagnosticLinesField = StateField.define({
-  create() {
-    return Decoration.none;
-  },
-  update(decorations, tr) {
-    decorations = decorations.map(tr.changes);
-    for (const effect of tr.effects) {
-      if (effect.is(setDiagnosticsEffect)) {
-        const items = effect.value || [];
-        const decos = [];
-        const seenLines = new Set();
-        for (const item of items) {
-          if (item.line >= 1 && item.line <= tr.state.doc.lines && !seenLines.has(item.line)) {
-            seenLines.add(item.line);
-            const lineInfo = tr.state.doc.line(item.line);
-            const cls = item.severity === 'error' ? 'cm-error-line' : 'cm-warn-line';
-            decos.push(Decoration.line({ attributes: { class: cls } }).range(lineInfo.from));
-          }
-        }
-        decorations = Decoration.set(decos, true);
-      }
-    }
-    return decorations;
-  },
-  provide: (f) => EditorView.decorations.from(f)
-});
-
 const DEFAULT_SETTINGS = {
   theme: 'dark',
-  fontSize: 15,
+  fontSize: 14,
   tabSize: 2,
   autoSave: true,
   wordWrap: true,
@@ -104,16 +29,11 @@ const state = {
   deferredInstallPrompt: null
 };
 
-const compartments = {
-  language: new Compartment(),
-  theme: new Compartment(),
-  tabSize: new Compartment(),
-  wordWrap: new Compartment(),
-  autoClose: new Compartment(),
-  fontSize: new Compartment()
-};
-
 let editorView = null;
+let fallbackTextarea = null;
+let cmModules = null;
+let compartments = null;
+let setDiagnosticsEffect = null;
 let autoSaveTimer = null;
 let previewTimer = null;
 let lintTimer = null;
@@ -145,7 +65,8 @@ async function initApp() {
     state.currentProject.activeFile = firstKey || '';
   }
 
-  initCodeMirror();
+  // Mount editable fallback immediately so typing never gets blocked
+  mountFallbackEditor();
   bindUIEvents();
   syncSettingsUI();
   renderProjectSelector();
@@ -154,95 +75,227 @@ async function initApp() {
   loadActiveFileIntoEditor();
   updateLivePreview();
   setSaveStatus('saved');
+
+  // Upgrade to CodeMirror 6 in background without blocking typing
+  upgradeToCodeMirror6();
+}
+
+function mountFallbackEditor() {
+  const container = document.getElementById('cmContainer');
+  container.innerHTML = '';
+
+  const ta = document.createElement('textarea');
+  ta.id = 'fallbackEditor';
+  ta.className = 'fallback-editor-textarea';
+  ta.spellcheck = false;
+  ta.autocapitalize = 'off';
+  ta.autocomplete = 'off';
+  ta.autocorrect = 'off';
+  ta.style.fontSize = `${state.settings.fontSize}px`;
+  ta.style.tabSize = String(state.settings.tabSize);
+  ta.style.whiteSpace = state.settings.wordWrap ? 'pre-wrap' : 'pre';
+
+  ta.addEventListener('input', () => {
+    if (isSyncingDoc) return;
+    onCodeChanged(ta.value);
+  });
+
+  container.appendChild(ta);
+  fallbackTextarea = ta;
+}
+
+async function upgradeToCodeMirror6() {
+  try {
+    const [
+      cmState,
+      cmView,
+      cmCommands,
+      cmLang,
+      cmAuto,
+      cmSearch,
+      langHtml,
+      langCss,
+      langJs,
+      themeDark
+    ] = await Promise.all([
+      import('https://esm.sh/@codemirror/state@6.4.1'),
+      import('https://esm.sh/@codemirror/view@6.34.1'),
+      import('https://esm.sh/@codemirror/commands@6.7.1'),
+      import('https://esm.sh/@codemirror/language@6.10.3'),
+      import('https://esm.sh/@codemirror/autocomplete@6.18.3'),
+      import('https://esm.sh/@codemirror/search@6.5.8'),
+      import('https://esm.sh/@codemirror/lang-html@6.4.9'),
+      import('https://esm.sh/@codemirror/lang-css@6.3.1'),
+      import('https://esm.sh/@codemirror/lang-javascript@6.2.2'),
+      import('https://esm.sh/@codemirror/theme-one-dark@6.1.2')
+    ]);
+
+    cmModules = {
+      ...cmState,
+      ...cmView,
+      ...cmCommands,
+      ...cmLang,
+      ...cmAuto,
+      ...cmSearch,
+      langHtml,
+      langCss,
+      langJs,
+      themeDark
+    };
+
+    setDiagnosticsEffect = cmState.StateEffect.define();
+
+    const diagnosticLinesField = cmState.StateField.define({
+      create() {
+        return cmView.Decoration.none;
+      },
+      update(decorations, tr) {
+        decorations = decorations.map(tr.changes);
+        for (const effect of tr.effects) {
+          if (effect.is(setDiagnosticsEffect)) {
+            const items = effect.value || [];
+            const decos = [];
+            const seenLines = new Set();
+            for (const item of items) {
+              if (item.line >= 1 && item.line <= tr.state.doc.lines && !seenLines.has(item.line)) {
+                seenLines.add(item.line);
+                const lineInfo = tr.state.doc.line(item.line);
+                const cls = item.severity === 'error' ? 'cm-error-line' : 'cm-warn-line';
+                decos.push(cmView.Decoration.line({ attributes: { class: cls } }).range(lineInfo.from));
+              }
+            }
+            decorations = cmView.Decoration.set(decos, true);
+          }
+        }
+        return decorations;
+      },
+      provide: (f) => cmView.EditorView.decorations.from(f)
+    });
+
+    compartments = {
+      language: new cmState.Compartment(),
+      theme: new cmState.Compartment(),
+      tabSize: new cmState.Compartment(),
+      wordWrap: new cmState.Compartment(),
+      autoClose: new cmState.Compartment(),
+      fontSize: new cmState.Compartment()
+    };
+
+    const file = getActiveFileObj();
+    const initialDoc = fallbackTextarea ? fallbackTextarea.value : (file ? file.content : '');
+
+    const startState = cmState.EditorState.create({
+      doc: initialDoc,
+      extensions: [
+        cmView.lineNumbers(),
+        cmView.highlightActiveLineGutter(),
+        cmView.highlightActiveLine(),
+        cmCommands.history(),
+        cmLang.foldGutter(),
+        cmView.drawSelection(),
+        cmView.rectangularSelection(),
+        cmLang.indentOnInput(),
+        cmLang.bracketMatching(),
+        cmSearch.highlightSelectionMatches(),
+        cmAuto.autocompletion({ activateOnTyping: true }),
+        diagnosticLinesField,
+        cmView.keymap.of([
+          ...cmAuto.closeBracketsKeymap,
+          ...cmCommands.defaultKeymap,
+          ...cmSearch.searchKeymap,
+          ...cmCommands.historyKeymap,
+          ...cmLang.foldKeymap,
+          ...cmAuto.completionKeymap,
+          cmCommands.indentWithTab
+        ]),
+        compartments.language.of(getLanguageExtension(file ? file.language : 'html')),
+        compartments.theme.of(
+          state.settings.theme === 'dark'
+            ? themeDark.oneDark
+            : cmLang.syntaxHighlighting(cmLang.defaultHighlightStyle)
+        ),
+        compartments.tabSize.of([
+          cmState.EditorState.tabSize.of(state.settings.tabSize),
+          cmLang.indentUnit.of(' '.repeat(state.settings.tabSize))
+        ]),
+        compartments.wordWrap.of(state.settings.wordWrap ? cmView.EditorView.lineWrapping : []),
+        compartments.autoClose.of(getAutoCloseExtensions(state.settings.autoClose)),
+        compartments.fontSize.of(getFontSizeTheme(state.settings.fontSize)),
+        cmView.EditorView.updateListener.of((update) => {
+          if (update.docChanged && !isSyncingDoc) {
+            onCodeChanged(update.state.doc.toString());
+          }
+        })
+      ]
+    });
+
+    const container = document.getElementById('cmContainer');
+    container.innerHTML = '';
+    fallbackTextarea = null;
+
+    editorView = new cmView.EditorView({
+      state: startState,
+      parent: container
+    });
+
+    runDiagnosticsNow();
+  } catch (err) {
+    console.warn('Using fallback textarea editor:', err);
+  }
 }
 
 function getLanguageExtension(lang) {
-  if (lang === 'css') return css();
-  if (lang === 'javascript') return javascript();
-  return html({ matchClosingTags: true, autoCloseTags: state.settings.autoClose });
+  if (!cmModules) return [];
+  if (lang === 'css') return cmModules.langCss.css();
+  if (lang === 'javascript') return cmModules.langJs.javascript();
+  return cmModules.langHtml.html({
+    matchClosingTags: true,
+    autoCloseTags: state.settings.autoClose
+  });
 }
 
 function getAutoCloseExtensions(enabled) {
-  if (!enabled) return [];
-  return [closeBrackets(), autoCloseTags];
+  if (!cmModules || !enabled) return [];
+  return [cmModules.closeBrackets(), cmModules.langHtml.autoCloseTags];
 }
 
 function getFontSizeTheme(px) {
-  return EditorView.theme({
+  if (!cmModules) return [];
+  return cmModules.EditorView.theme({
     '&': { fontSize: `${px}px` },
-    '.cm-content': { fontSize: `${px}px`, lineHeight: '1.6' },
-    '.cm-gutters': { fontSize: `${Math.max(12, px - 2)}px` }
+    '.cm-content': { fontSize: `${px}px`, lineHeight: '1.5' },
+    '.cm-gutters': { fontSize: `${Math.max(11, px - 2)}px` }
   });
 }
 
-function initCodeMirror() {
-  const container = document.getElementById('cmContainer');
-  const activeFile = getActiveFileObj();
+function getEditorContent() {
+  if (editorView) return editorView.state.doc.toString();
+  if (fallbackTextarea) return fallbackTextarea.value;
+  const file = getActiveFileObj();
+  return file ? file.content : '';
+}
 
-  const startState = EditorState.create({
-    doc: activeFile ? activeFile.content : '',
-    extensions: [
-      lineNumbers(),
-      highlightActiveLineGutter(),
-      highlightActiveLine(),
-      history(),
-      foldGutter(),
-      drawSelection(),
-      rectangularSelection(),
-      indentOnInput(),
-      bracketMatching(),
-      highlightSelectionMatches(),
-      autocompletion({ activateOnTyping: true }),
-      diagnosticLinesField,
-      keymap.of([
-        ...closeBracketsKeymap,
-        ...defaultKeymap,
-        ...searchKeymap,
-        ...historyKeymap,
-        ...foldKeymap,
-        ...completionKeymap,
-        indentWithTab
-      ]),
-      compartments.language.of(getLanguageExtension(activeFile ? activeFile.language : 'html')),
-      compartments.theme.of(state.settings.theme === 'dark' ? oneDark : syntaxHighlighting(defaultHighlightStyle)),
-      compartments.tabSize.of([
-        EditorState.tabSize.of(state.settings.tabSize),
-        indentUnit.of(' '.repeat(state.settings.tabSize))
-      ]),
-      compartments.wordWrap.of(state.settings.wordWrap ? EditorView.lineWrapping : []),
-      compartments.autoClose.of(getAutoCloseExtensions(state.settings.autoClose)),
-      compartments.fontSize.of(getFontSizeTheme(state.settings.fontSize)),
-      EditorView.updateListener.of((update) => {
-        if (update.docChanged && !isSyncingDoc) {
-          onCodeChanged(update.state.doc.toString());
-        }
-      })
-    ]
-  });
-
-  editorView = new EditorView({
-    state: startState,
-    parent: container
-  });
+function setEditorContent(newContent, lang = 'html') {
+  isSyncingDoc = true;
+  if (editorView && cmModules && compartments) {
+    editorView.dispatch({
+      changes: { from: 0, to: editorView.state.doc.length, insert: newContent },
+      effects: [
+        compartments.language.reconfigure(getLanguageExtension(lang)),
+        compartments.autoClose.reconfigure(getAutoCloseExtensions(state.settings.autoClose))
+      ]
+    });
+  } else if (fallbackTextarea) {
+    fallbackTextarea.value = newContent;
+  }
+  isSyncingDoc = false;
 }
 
 function loadActiveFileIntoEditor() {
   const file = getActiveFileObj();
-  if (!editorView) return;
-
-  isSyncingDoc = true;
   const newContent = file ? file.content : '';
   const lang = file ? file.language : 'html';
-
-  editorView.dispatch({
-    changes: { from: 0, to: editorView.state.doc.length, insert: newContent },
-    effects: [
-      compartments.language.reconfigure(getLanguageExtension(lang)),
-      compartments.autoClose.reconfigure(getAutoCloseExtensions(state.settings.autoClose))
-    ]
-  });
-  isSyncingDoc = false;
-
+  setEditorContent(newContent, lang);
   runDiagnosticsNow();
 }
 
@@ -275,18 +328,22 @@ function onCodeChanged(newContent) {
 
 function runDiagnosticsNow() {
   const file = getActiveFileObj();
-  if (!file || !editorView) {
+  if (!file) {
     state.diagnostics = [];
     renderDiagnostics();
     return;
   }
 
-  const results = analyzeCode(file.content, file.language, file.name);
+  const currentCode = getEditorContent();
+  file.content = currentCode;
+  const results = analyzeCode(currentCode, file.language, file.name);
   state.diagnostics = results;
 
-  editorView.dispatch({
-    effects: setDiagnosticsEffect.of(results)
-  });
+  if (editorView && setDiagnosticsEffect) {
+    editorView.dispatch({
+      effects: setDiagnosticsEffect.of(results)
+    });
+  }
 
   renderDiagnostics();
 }
@@ -299,7 +356,7 @@ function renderDiagnostics() {
   const warnBadge = document.getElementById('warnCountBadge');
   const pill = document.getElementById('problemsToggleBtn');
 
-  errBadge.textContent = `${errors.length} ${errors.length === 1 ? 'Error' : 'Errors'}`;
+  errBadge.textContent = `${errors.length} Err`;
   warnBadge.textContent = `${warnings.length} Warn`;
 
   pill.classList.remove('clean', 'has-errors', 'has-warnings');
@@ -324,12 +381,7 @@ function renderDiagnostics() {
 
     const top = document.createElement('div');
     top.className = 'diag-top';
-    top.innerHTML = `
-      <span class="diag-line-tag">Line ${diag.line}</span>
-      <span style="font-size:0.72rem;text-transform:uppercase;font-weight:700;color:${
-        diag.severity === 'error' ? '#fca5a5' : '#fcd34d'
-      }">${diag.severity}</span>
-    `;
+    top.innerHTML = `<span class="diag-line-tag">Line ${diag.line}</span>`;
 
     const msg = document.createElement('div');
     msg.className = 'diag-msg';
@@ -337,7 +389,7 @@ function renderDiagnostics() {
 
     const sug = document.createElement('div');
     sug.className = 'diag-suggestion';
-    sug.textContent = `Suggestion: ${diag.suggestion}`;
+    sug.textContent = `Fix: ${diag.suggestion}`;
 
     card.appendChild(top);
     card.appendChild(msg);
@@ -352,10 +404,14 @@ function renderDiagnostics() {
       const fixBtn = document.createElement('button');
       fixBtn.type = 'button';
       fixBtn.className = 'quick-fix-btn';
-      fixBtn.textContent = `⚡ Quick Fix: ${diag.quickFix.label}`;
+      fixBtn.textContent = `Quick Fix: ${diag.quickFix.label}`;
       fixBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        applyQuickFix(diag.quickFix);
+        const fixedCode = diag.quickFix.apply(getEditorContent());
+        setEditorContent(fixedCode, getActiveFileObj()?.language || 'html');
+        onCodeChanged(fixedCode);
+        runDiagnosticsNow();
+        showToast('Quick Fix applied');
       });
       card.appendChild(fixBtn);
     }
@@ -365,34 +421,33 @@ function renderDiagnostics() {
 }
 
 function jumpToLine(lineNumber) {
-  if (!editorView) return;
   switchView('editor');
-  const doc = editorView.state.doc;
-  const targetLine = Math.min(Math.max(1, lineNumber), doc.lines);
-  const lineInfo = doc.line(targetLine);
-  editorView.dispatch({
-    selection: { anchor: lineInfo.from },
-    effects: EditorView.scrollIntoView(lineInfo.from, { y: 'center' })
-  });
-  editorView.focus();
-}
-
-function applyQuickFix(quickFix) {
-  const file = getActiveFileObj();
-  if (!file || !editorView) return;
-  const fixedCode = quickFix.apply(file.content);
-  editorView.dispatch({
-    changes: { from: 0, to: editorView.state.doc.length, insert: fixedCode }
-  });
-  showToast('Quick Fix applied');
+  if (editorView && cmModules) {
+    const doc = editorView.state.doc;
+    const targetLine = Math.min(Math.max(1, lineNumber), doc.lines);
+    const lineInfo = doc.line(targetLine);
+    editorView.dispatch({
+      selection: { anchor: lineInfo.from },
+      effects: cmModules.EditorView.scrollIntoView(lineInfo.from, { y: 'center' })
+    });
+    editorView.focus();
+  } else if (fallbackTextarea) {
+    const lines = fallbackTextarea.value.split('\n');
+    let pos = 0;
+    for (let i = 0; i < Math.min(lineNumber - 1, lines.length); i++) {
+      pos += lines[i].length + 1;
+    }
+    fallbackTextarea.focus();
+    fallbackTextarea.setSelectionRange(pos, pos);
+  }
 }
 
 async function formatActiveFile() {
   const file = getActiveFileObj();
-  if (!file || !editorView) return;
+  if (!file) return;
 
   if (typeof window.prettier === 'undefined' || !window.prettierPlugins) {
-    showToast('Formatter loading or offline');
+    showToast('Formatter unavailable offline');
     return;
   }
 
@@ -401,15 +456,14 @@ async function formatActiveFile() {
   if (file.language === 'javascript') parser = 'babel';
 
   try {
-    const formatted = await window.prettier.format(file.content, {
+    const formatted = await window.prettier.format(getEditorContent(), {
       parser,
       plugins: window.prettierPlugins,
       tabWidth: state.settings.tabSize,
       singleQuote: file.language === 'javascript'
     });
-    editorView.dispatch({
-      changes: { from: 0, to: editorView.state.doc.length, insert: formatted }
-    });
+    setEditorContent(formatted, file.language);
+    onCodeChanged(formatted);
     showToast('Code formatted');
   } catch (err) {
     showToast('Fix syntax errors before formatting');
@@ -425,8 +479,7 @@ function updateLivePreview() {
   const entryHtml =
     activeFile && activeFile.language === 'html' ? activeFile.path : 'index.html';
 
-  const htmlDoc = buildPreviewDocument(state.currentProject, entryHtml);
-  iframe.srcdoc = htmlDoc;
+  iframe.srcdoc = buildPreviewDocument(state.currentProject, entryHtml);
 }
 
 function clearConsole() {
@@ -464,6 +517,10 @@ function getActiveFileObj() {
 
 async function persistCurrentProject() {
   if (!state.currentProject) return;
+  const activeFile = getActiveFileObj();
+  if (activeFile) {
+    activeFile.content = getEditorContent();
+  }
   setSaveStatus('saving');
   await studioDB.saveProject(state.currentProject);
   await studioDB.setMeta('activeProjectId', state.currentProject.id);
@@ -514,10 +571,10 @@ function renderFileTree() {
     const header = document.createElement('div');
     header.className = 'tree-folder-header';
     header.innerHTML = `
-      <span>📁 ${escapeHtml(folderName)}</span>
+      <span>${escapeHtml(folderName)}/</span>
       <div class="tree-item-actions">
-        <button type="button" class="tree-act-btn add-in-folder" title="New file in folder">+</button>
-        <button type="button" class="tree-act-btn danger del-folder" title="Delete folder">🗑</button>
+        <button type="button" class="tree-act-btn add-in-folder" title="New file">+</button>
+        <button type="button" class="tree-act-btn danger del-folder" title="Delete folder">✕</button>
       </div>
     `;
 
@@ -534,7 +591,7 @@ function renderFileTree() {
     const folderFiles = allPaths.filter((p) => p.startsWith(folderName + '/'));
     if (folderFiles.length === 0) {
       const empty = document.createElement('div');
-      empty.style.cssText = 'font-size:0.78rem;color:var(--text-muted);padding:6px 10px;';
+      empty.style.cssText = 'font-size:0.74rem;color:var(--text-muted);padding:4px 8px;';
       empty.textContent = 'Empty folder';
       itemsWrap.appendChild(empty);
     } else {
@@ -568,8 +625,8 @@ function createFileRowElement(file) {
       <span class="tree-item-name">${escapeHtml(file.name)}</span>
     </div>
     <div class="tree-item-actions">
-      <button type="button" class="tree-act-btn rename-btn" title="Rename File">✎</button>
-      <button type="button" class="tree-act-btn danger delete-btn" title="Delete File">🗑</button>
+      <button type="button" class="tree-act-btn rename-btn" title="Rename">✎</button>
+      <button type="button" class="tree-act-btn danger delete-btn" title="Delete">✕</button>
     </div>
   `;
 
@@ -612,7 +669,6 @@ function renderTabs() {
     closeBtn.type = 'button';
     closeBtn.className = 'tab-close';
     closeBtn.textContent = '✕';
-    closeBtn.setAttribute('aria-label', `Close ${file.name}`);
 
     closeBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -632,6 +688,11 @@ function renderTabs() {
 function openFile(path, switchToEditor = false) {
   const proj = state.currentProject;
   if (!proj || !proj.files[path]) return;
+
+  const currentFile = getActiveFileObj();
+  if (currentFile) {
+    currentFile.content = getEditorContent();
+  }
 
   proj.activeFile = path;
   if (!proj.openTabs.includes(path)) {
@@ -670,8 +731,8 @@ async function promptCreateFile(defaultExt = 'html', folderPrefix = '') {
   const defaultName =
     defaultExt === 'css' ? 'styles.css' : defaultExt === 'js' ? 'app.js' : 'page.html';
   const rawName = await showModal({
-    title: `Create New ${defaultExt.toUpperCase()} File`,
-    desc: folderPrefix ? `Inside folder: ${folderPrefix}/` : 'Enter file name (e.g. about.html, main.css, app.js)',
+    title: `New ${defaultExt.toUpperCase()} File`,
+    desc: folderPrefix ? `In folder: ${folderPrefix}/` : 'Enter file name',
     defaultValue: defaultName,
     showInput: true
   });
@@ -688,11 +749,10 @@ async function promptCreateFile(defaultExt = 'html', folderPrefix = '') {
   }
 
   const fileNameOnly = fullPath.split('/').pop();
-  const language = detectLanguageFromFilename(fileNameOnly);
   proj.files[fullPath] = {
     name: fileNameOnly,
     path: fullPath,
-    language,
+    language: detectLanguageFromFilename(fileNameOnly),
     content: getStarterTemplate(fileNameOnly)
   };
 
@@ -702,8 +762,8 @@ async function promptCreateFile(defaultExt = 'html', folderPrefix = '') {
 
 async function promptCreateFolder() {
   const raw = await showModal({
-    title: 'Create New Folder',
-    desc: 'Enter folder name (e.g. components, scripts, styles)',
+    title: 'New Folder',
+    desc: 'Enter folder name',
     defaultValue: 'components',
     showInput: true
   });
@@ -722,7 +782,7 @@ async function promptCreateFolder() {
   proj.folders.push(folderName);
   renderFileTree();
   persistCurrentProject();
-  showToast(`Folder "${folderName}" created`);
+  showToast(`Created ${folderName}/`);
 }
 
 async function promptRenameFile(oldPath) {
@@ -746,7 +806,7 @@ async function promptRenameFile(oldPath) {
   const newPath = parts.join('/');
 
   if (proj.files[newPath]) {
-    showToast('A file with that name already exists');
+    showToast('Name already exists');
     return;
   }
 
@@ -774,8 +834,8 @@ async function promptSaveAs() {
   const file = getActiveFileObj();
   if (!file) return;
   const newName = await showModal({
-    title: 'Save File As',
-    desc: 'Create a copy of the active file with a new name:',
+    title: 'Save As',
+    desc: 'New file name:',
     defaultValue: `copy-${file.name}`,
     showInput: true
   });
@@ -788,7 +848,7 @@ async function promptSaveAs() {
     name: clean.split('/').pop(),
     path: clean,
     language: detectLanguageFromFilename(clean),
-    content: file.content
+    content: getEditorContent()
   };
   openFile(clean, false);
   showToast(`Saved as ${clean}`);
@@ -796,15 +856,14 @@ async function promptSaveAs() {
 
 async function deleteFile(path) {
   const proj = state.currentProject;
-  const keys = Object.keys(proj.files);
-  if (keys.length <= 1) {
-    showToast('Cannot delete the last remaining file');
+  if (Object.keys(proj.files).length <= 1) {
+    showToast('Cannot delete last file');
     return;
   }
 
   const confirmed = await showModal({
     title: 'Delete File?',
-    desc: `Are you sure you want to delete "${path}"?`,
+    desc: `Delete "${path}"?`,
     showInput: false
   });
   if (!confirmed) return;
@@ -817,7 +876,7 @@ async function deleteFile(path) {
 async function deleteFolder(folderName) {
   const confirmed = await showModal({
     title: 'Delete Folder?',
-    desc: `Delete folder "${folderName}" and all files inside it?`,
+    desc: `Delete "${folderName}/" and its files?`,
     showInput: false
   });
   if (!confirmed) return;
@@ -836,13 +895,13 @@ async function deleteFolder(folderName) {
   renderTabs();
   loadActiveFileIntoEditor();
   persistCurrentProject();
-  showToast(`Folder "${folderName}" deleted`);
+  showToast(`Deleted ${folderName}/`);
 }
 
 async function promptNewProject() {
   const name = await showModal({
     title: 'New Project',
-    desc: 'Enter a name for your new web project:',
+    desc: 'Project name:',
     defaultValue: `Project ${state.projects.length + 1}`,
     showInput: true
   });
@@ -924,9 +983,6 @@ function toggleSplitLayout() {
     switchView('editor');
     workspace.classList.add('layout-split');
     updateLivePreview();
-    showToast('Split Editor + Preview');
-  } else {
-    showToast('Single Panel View');
   }
 }
 
@@ -936,10 +992,12 @@ function applyTheme(theme) {
   if (metaTheme) {
     metaTheme.setAttribute('content', theme === 'dark' ? '#0b0d12' : '#f1f5f9');
   }
-  if (editorView) {
+  if (editorView && cmModules && compartments) {
     editorView.dispatch({
       effects: compartments.theme.reconfigure(
-        theme === 'dark' ? oneDark : syntaxHighlighting(defaultHighlightStyle)
+        theme === 'dark'
+          ? cmModules.themeDark.oneDark
+          : cmModules.syntaxHighlighting(cmModules.defaultHighlightStyle)
       )
     });
   }
@@ -951,22 +1009,29 @@ function updateSetting(key, value) {
 
   if (key === 'theme') {
     applyTheme(value);
-  } else if (key === 'fontSize' && editorView) {
-    editorView.dispatch({
-      effects: compartments.fontSize.reconfigure(getFontSizeTheme(value))
-    });
-  } else if (key === 'tabSize' && editorView) {
-    editorView.dispatch({
-      effects: compartments.tabSize.reconfigure([
-        EditorState.tabSize.of(value),
-        indentUnit.of(' '.repeat(value))
-      ])
-    });
-  } else if (key === 'wordWrap' && editorView) {
-    editorView.dispatch({
-      effects: compartments.wordWrap.reconfigure(value ? EditorView.lineWrapping : [])
-    });
-  } else if (key === 'autoClose' && editorView) {
+  } else if (key === 'fontSize') {
+    if (editorView && compartments) {
+      editorView.dispatch({ effects: compartments.fontSize.reconfigure(getFontSizeTheme(value)) });
+    }
+    if (fallbackTextarea) fallbackTextarea.style.fontSize = `${value}px`;
+  } else if (key === 'tabSize') {
+    if (editorView && cmModules && compartments) {
+      editorView.dispatch({
+        effects: compartments.tabSize.reconfigure([
+          cmModules.EditorState.tabSize.of(value),
+          cmModules.indentUnit.of(' '.repeat(value))
+        ])
+      });
+    }
+    if (fallbackTextarea) fallbackTextarea.style.tabSize = String(value);
+  } else if (key === 'wordWrap') {
+    if (editorView && cmModules && compartments) {
+      editorView.dispatch({
+        effects: compartments.wordWrap.reconfigure(value ? cmModules.EditorView.lineWrapping : [])
+      });
+    }
+    if (fallbackTextarea) fallbackTextarea.style.whiteSpace = value ? 'pre-wrap' : 'pre';
+  } else if (key === 'autoClose' && editorView && compartments) {
     const file = getActiveFileObj();
     editorView.dispatch({
       effects: [
@@ -982,14 +1047,11 @@ function updateSetting(key, value) {
 function syncSettingsUI() {
   document.getElementById('themeDarkBtn').classList.toggle('active', state.settings.theme === 'dark');
   document.getElementById('themeLightBtn').classList.toggle('active', state.settings.theme === 'light');
-
   document.getElementById('fontSizeVal').textContent = state.settings.fontSize;
   document.getElementById('fontSizeDisplay').textContent = `${state.settings.fontSize}px`;
-
   document.querySelectorAll('.tab-size-btn').forEach((btn) => {
     btn.classList.toggle('active', Number(btn.dataset.tab) === state.settings.tabSize);
   });
-
   document.getElementById('autoSaveToggle').checked = state.settings.autoSave;
   document.getElementById('wordWrapToggle').checked = state.settings.wordWrap;
   document.getElementById('autoCloseToggle').checked = state.settings.autoClose;
@@ -1024,7 +1086,7 @@ function bindUIEvents() {
   document.getElementById('exportZipBtn').addEventListener('click', async () => {
     try {
       await exportProjectAsZip(state.currentProject);
-      showToast('Project exported as ZIP');
+      showToast('Exported ZIP');
     } catch (err) {
       showToast(err.message);
     }
@@ -1042,7 +1104,7 @@ function bindUIEvents() {
 
   document.getElementById('saveFileBtn').addEventListener('click', async () => {
     await persistCurrentProject();
-    showToast('Project saved to IndexedDB');
+    showToast('Saved');
   });
   document.getElementById('saveAsBtn').addEventListener('click', promptSaveAs);
   document.getElementById('exportFileBtn').addEventListener('click', () => {
@@ -1054,48 +1116,42 @@ function bindUIEvents() {
   });
 
   document.getElementById('undoBtn').addEventListener('click', () => {
-    if (editorView) {
-      undo(editorView);
+    if (editorView && cmModules) {
+      cmModules.undo(editorView);
       editorView.focus();
+    } else if (fallbackTextarea) {
+      document.execCommand('undo');
+      fallbackTextarea.focus();
     }
   });
+
   document.getElementById('redoBtn').addEventListener('click', () => {
-    if (editorView) {
-      redo(editorView);
+    if (editorView && cmModules) {
+      cmModules.redo(editorView);
       editorView.focus();
+    } else if (fallbackTextarea) {
+      document.execCommand('redo');
+      fallbackTextarea.focus();
     }
   });
+
   document.getElementById('findBtn').addEventListener('click', () => {
-    if (editorView) {
-      openSearchPanel(editorView);
+    if (editorView && cmModules) {
+      cmModules.openSearchPanel(editorView);
       editorView.focus();
+    } else {
+      showToast('Use browser Find in page');
     }
   });
+
   document.getElementById('formatBtn').addEventListener('click', formatActiveFile);
 
   document.getElementById('problemsToggleBtn').addEventListener('click', () => {
-    const drawer = document.getElementById('diagnosticsDrawer');
-    drawer.classList.toggle('collapsed');
+    document.getElementById('diagnosticsDrawer').classList.toggle('collapsed');
     runDiagnosticsNow();
   });
   document.getElementById('closeDiagnosticsBtn').addEventListener('click', () => {
     document.getElementById('diagnosticsDrawer').classList.add('collapsed');
-  });
-
-  document.getElementById('symbolBar').addEventListener('click', (e) => {
-    const btn = e.target.closest('button[data-insert]');
-    if (!btn || !editorView) return;
-    const token = btn.dataset.insert;
-    if (token === 'Tab') {
-      indentWithTab(editorView);
-    } else {
-      const sel = editorView.state.selection.main;
-      editorView.dispatch({
-        changes: { from: sel.from, to: sel.to, insert: token },
-        selection: { anchor: sel.from + token.length }
-      });
-    }
-    editorView.focus();
   });
 
   document.querySelectorAll('.vp-btn').forEach((btn) => {
@@ -1108,12 +1164,11 @@ function bindUIEvents() {
 
   document.getElementById('refreshPreviewBtn').addEventListener('click', () => {
     updateLivePreview();
-    showToast('Preview refreshed');
+    showToast('Refreshed');
   });
 
   document.getElementById('fullscreenPreviewBtn').addEventListener('click', () => {
-    const panel = document.getElementById('previewPanel');
-    panel.classList.toggle('fullscreen-active');
+    document.getElementById('previewPanel').classList.toggle('fullscreen-active');
   });
 
   document.getElementById('consoleToggleBtn').addEventListener('click', () => {
@@ -1134,12 +1189,10 @@ function bindUIEvents() {
   document.getElementById('themeLightBtn').addEventListener('click', () => updateSetting('theme', 'light'));
 
   document.getElementById('fontDecBtn').addEventListener('click', () => {
-    const next = Math.max(11, state.settings.fontSize - 1);
-    updateSetting('fontSize', next);
+    updateSetting('fontSize', Math.max(11, state.settings.fontSize - 1));
   });
   document.getElementById('fontIncBtn').addEventListener('click', () => {
-    const next = Math.min(24, state.settings.fontSize + 1);
-    updateSetting('fontSize', next);
+    updateSetting('fontSize', Math.min(24, state.settings.fontSize + 1));
   });
 
   document.querySelectorAll('.tab-size-btn').forEach((btn) => {
@@ -1170,7 +1223,7 @@ function bindUIEvents() {
     loadActiveFileIntoEditor();
     updateLivePreview();
     switchView('editor');
-    showToast('Starter sample created');
+    showToast('Sample created');
   });
 
   window.addEventListener('keydown', (e) => {
@@ -1233,7 +1286,7 @@ function showToast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     el.classList.add('hidden');
-  }, 2400);
+  }, 2000);
 }
 
 function escapeHtml(str) {
@@ -1247,9 +1300,7 @@ function escapeHtml(str) {
 function registerServiceWorker() {
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch((err) => {
-        console.warn('SW registration skipped:', err);
-      });
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
     });
   }
 }
@@ -1268,7 +1319,7 @@ function setupPWAInstallHandler() {
         await state.deferredInstallPrompt.userChoice;
         state.deferredInstallPrompt = null;
       } else {
-        showToast('In Chrome Android, tap ⋮ Menu → "Install app" or "Add to Home screen"');
+        showToast('Chrome ⋮ Menu → Install app');
       }
     });
   }
