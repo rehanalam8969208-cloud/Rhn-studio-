@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, interactive-widget=resizes-content" />
   <meta name="theme-color" content="#0b0d12" />
-  <meta name="description" content="RHN Code Studio — Professional Mobile HTML, CSS & JavaScript IDE powered by CodeMirror 6." />
+  <meta name="description" content="RHN Code Studio — Mobile HTML, CSS & JavaScript Code Editor." />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -15,7 +15,6 @@
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <link rel="stylesheet" href="./style.css" />
 
-  <!-- Open-Source Libraries: HTMLHint, JSZip, Prettier -->
   <script defer src="https://cdn.jsdelivr.net/npm/htmlhint@1.1.4/dist/htmlhint.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/prettier@3.3.3/standalone.js"></script>
@@ -26,41 +25,38 @@
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- Top Header Bar -->
+    <!-- Compact Header Bar -->
     <header class="top-bar">
       <div class="brand-area">
         <img src="./assets/logo.svg" alt="RHN Logo" class="brand-logo" />
         <div class="brand-meta">
-          <span class="brand-title">RHN Code Studio</span>
+          <span class="brand-title">RHN Studio</span>
           <span id="projectNameBadge" class="project-subtitle">Starter Web App</span>
         </div>
       </div>
 
       <div class="top-actions">
-        <div id="saveStatus" class="save-badge saved" title="IndexedDB Auto-Save Status">
+        <div id="saveStatus" class="save-badge saved" title="Auto-Save Status">
           <span class="status-dot"></span>
           <span id="saveStatusText">Saved</span>
         </div>
 
-        <button id="layoutToggleBtn" class="icon-btn" type="button" title="Switch Layout (Single / Split)" aria-label="Switch Layout">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+        <button id="layoutToggleBtn" class="icon-btn" type="button" title="Split View" aria-label="Split View">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="18" height="18" rx="2"></rect>
             <line x1="12" y1="3" x2="12" y2="21"></line>
           </svg>
         </button>
 
-        <button id="quickRunBtn" class="primary-pill-btn" type="button" title="Run Live Preview">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-            <polygon points="6 4 20 12 6 20 6 4"></polygon>
-          </svg>
-          <span>Run</span>
+        <button id="quickRunBtn" class="primary-pill-btn" type="button" title="Run Preview">
+          <span>▶ Run</span>
         </button>
       </div>
     </header>
 
-    <!-- Main Workspace Container -->
+    <!-- Main Workspace -->
     <main id="workspace" class="workspace view-editor">
-      <!-- PANEL 1: FILE EXPLORER -->
+      <!-- PANEL 1: FILES -->
       <section id="filesPanel" class="panel files-panel" aria-label="File Explorer">
         <div class="panel-header">
           <div class="project-switcher-wrap">
@@ -68,38 +64,28 @@
             <select id="projectSelect" class="project-select" aria-label="Select Project"></select>
           </div>
           <div class="panel-header-actions">
-            <button id="newProjectBtn" class="chip-btn accent" type="button" title="New Project">+ Project</button>
-            <button id="exportZipBtn" class="chip-btn" type="button" title="Export Project as ZIP">ZIP</button>
+            <button id="newProjectBtn" class="chip-btn accent" type="button">+ Project</button>
+            <button id="exportZipBtn" class="chip-btn" type="button">ZIP</button>
           </div>
         </div>
 
         <div class="explorer-toolbar">
-          <button id="newHtmlBtn" class="tool-tile" type="button" title="New HTML File">
+          <button id="newHtmlBtn" class="tool-tile" type="button">
             <span class="file-tag html">HTML</span>
             <span>+ File</span>
           </button>
-          <button id="newCssBtn" class="tool-tile" type="button" title="New CSS File">
+          <button id="newCssBtn" class="tool-tile" type="button">
             <span class="file-tag css">CSS</span>
             <span>+ File</span>
           </button>
-          <button id="newJsBtn" class="tool-tile" type="button" title="New JS File">
+          <button id="newJsBtn" class="tool-tile" type="button">
             <span class="file-tag js">JS</span>
             <span>+ File</span>
           </button>
-          <button id="newFolderBtn" class="tool-tile" type="button" title="Create Folder">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
-              <line x1="12" y1="11" x2="12" y2="17"></line>
-              <line x1="9" y1="14" x2="15" y2="14"></line>
-            </svg>
-            <span>Folder</span>
+          <button id="newFolderBtn" class="tool-tile" type="button">
+            <span>+ Folder</span>
           </button>
-          <button id="importFileBtn" class="tool-tile" type="button" title="Import Files from Device">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-              <polyline points="17 8 12 3 7 8"></polyline>
-              <line x1="12" y1="3" x2="12" y2="15"></line>
-            </svg>
+          <button id="importFileBtn" class="tool-tile" type="button">
             <span>Import</span>
           </button>
           <input id="fileImportInput" type="file" multiple accept=".html,.htm,.css,.js,.txt,.json,.svg" hidden />
@@ -114,7 +100,7 @@
         </div>
       </section>
 
-      <!-- PANEL 2: CODE EDITOR & DIAGNOSTICS -->
+      <!-- PANEL 2: CODE EDITOR -->
       <section id="editorPanel" class="panel editor-panel" aria-label="Code Editor">
         <div class="tabs-bar">
           <div id="tabsList" class="tabs-list" role="tablist"></div>
@@ -122,62 +108,29 @@
 
         <div class="editor-subbar">
           <div class="subbar-group">
-            <button id="undoBtn" class="mini-btn" type="button" title="Undo" aria-label="Undo">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M3 7v6h6"></path>
-                <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"></path>
-              </svg>
-            </button>
-            <button id="redoBtn" class="mini-btn" type="button" title="Redo" aria-label="Redo">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M21 7v6h-6"></path>
-                <path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"></path>
-              </svg>
-            </button>
-            <button id="findBtn" class="mini-btn" type="button" title="Find and Replace" aria-label="Find and Replace">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="11" cy="11" r="8"></circle>
-                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-              </svg>
-            </button>
-            <button id="formatBtn" class="mini-btn text-mini" type="button" title="Format Code with Prettier">
-              Format
-            </button>
+            <button id="undoBtn" class="mini-btn text-mini" type="button" title="Undo">Undo</button>
+            <button id="redoBtn" class="mini-btn text-mini" type="button" title="Redo">Redo</button>
+            <button id="findBtn" class="mini-btn text-mini" type="button" title="Find">Find</button>
+            <button id="formatBtn" class="mini-btn text-mini" type="button" title="Format">Format</button>
           </div>
 
           <div class="subbar-group">
-            <button id="problemsToggleBtn" class="problems-pill clean" type="button" title="Toggle Error & Warning Drawer">
-              <span id="errorCountBadge">0 Errors</span>
+            <button id="problemsToggleBtn" class="problems-pill clean" type="button" title="Problems">
+              <span id="errorCountBadge">0 Err</span>
               <span class="sep">·</span>
               <span id="warnCountBadge">0 Warn</span>
             </button>
           </div>
         </div>
 
+        <!-- Editor Mount Area -->
         <div id="cmContainer" class="cm-container"></div>
 
-        <div id="symbolBar" class="symbol-bar" aria-label="Code Symbols">
-          <button type="button" data-insert="Tab" class="sym-key wide">TAB</button>
-          <button type="button" data-insert="<">&lt;</button>
-          <button type="button" data-insert=">">&gt;</button>
-          <button type="button" data-insert="/">&sol;</button>
-          <button type="button" data-insert="{">{</button>
-          <button type="button" data-insert="}">}</button>
-          <button type="button" data-insert="(">(</button>
-          <button type="button" data-insert=")">)</button>
-          <button type="button" data-insert="[">[</button>
-          <button type="button" data-insert="]">]</button>
-          <button type="button" data-insert=";">;</button>
-          <button type="button" data-insert=":">:</button>
-          <button type="button" data-insert='"'>"</button>
-          <button type="button" data-insert="'">'</button>
-          <button type="button" data-insert="=">=</button>
-        </div>
-
+        <!-- Error & Warning Drawer -->
         <div id="diagnosticsDrawer" class="diagnostics-drawer collapsed">
           <div class="drawer-header">
             <span class="drawer-title">Problems & Quick Fixes</span>
-            <button id="closeDiagnosticsBtn" class="mini-btn" type="button" aria-label="Close Problems">✕</button>
+            <button id="closeDiagnosticsBtn" class="mini-btn text-mini" type="button">✕</button>
           </div>
           <div id="diagnosticsList" class="diagnostics-list">
             <div class="empty-diag">No syntax errors or warnings detected.</div>
@@ -188,30 +141,18 @@
       <!-- PANEL 3: LIVE PREVIEW -->
       <section id="previewPanel" class="panel preview-panel" aria-label="Live Preview">
         <div class="preview-toolbar">
-          <div class="viewport-switcher" role="group" aria-label="Responsive Preview Size">
-            <button type="button" class="vp-btn active" data-vp="100%" title="Full Responsive Width">Full</button>
-            <button type="button" class="vp-btn" data-vp="375px" title="Mobile Portrait (375px)">Mobile</button>
-            <button type="button" class="vp-btn" data-vp="768px" title="Tablet (768px)">Tablet</button>
+          <div class="viewport-switcher" role="group" aria-label="Preview Size">
+            <button type="button" class="vp-btn active" data-vp="100%">Full</button>
+            <button type="button" class="vp-btn" data-vp="375px">Mobile</button>
+            <button type="button" class="vp-btn" data-vp="768px">Tablet</button>
           </div>
 
           <div class="preview-actions">
-            <button id="refreshPreviewBtn" class="mini-btn" type="button" title="Refresh Preview" aria-label="Refresh Preview">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <polyline points="23 4 23 10 17 10"></polyline>
-                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
-              </svg>
+            <button id="refreshPreviewBtn" class="mini-btn text-mini" type="button">Refresh</button>
+            <button id="consoleToggleBtn" class="mini-btn text-mini" type="button">
+              Log <span id="consoleCount" class="badge-dot hidden">0</span>
             </button>
-            <button id="consoleToggleBtn" class="mini-btn text-mini" type="button" title="Toggle Console Output">
-              Console <span id="consoleCount" class="badge-dot hidden">0</span>
-            </button>
-            <button id="fullscreenPreviewBtn" class="mini-btn" type="button" title="Full Screen Preview" aria-label="Full Screen Preview">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <polyline points="15 3 21 3 21 9"></polyline>
-                <polyline points="9 21 3 21 3 15"></polyline>
-                <line x1="21" y1="3" x2="14" y2="10"></line>
-                <line x1="3" y1="21" x2="10" y2="14"></line>
-              </svg>
-            </button>
+            <button id="fullscreenPreviewBtn" class="mini-btn text-mini" type="button">Full</button>
           </div>
         </div>
 
@@ -223,10 +164,10 @@
 
         <div id="consoleDrawer" class="console-drawer collapsed">
           <div class="drawer-header">
-            <span class="drawer-title">Runtime Console</span>
+            <span class="drawer-title">Console</span>
             <div>
               <button id="clearConsoleBtn" class="mini-btn text-mini" type="button">Clear</button>
-              <button id="closeConsoleBtn" class="mini-btn" type="button">✕</button>
+              <button id="closeConsoleBtn" class="mini-btn text-mini" type="button">✕</button>
             </div>
           </div>
           <div id="consoleOutput" class="console-output"></div>
@@ -236,13 +177,13 @@
       <!-- PANEL 4: SETTINGS -->
       <section id="settingsPanel" class="panel settings-panel" aria-label="Settings">
         <div class="settings-scroll">
-          <h2 class="settings-heading">Editor & Studio Settings</h2>
+          <h2 class="settings-heading">Settings</h2>
 
           <div class="setting-card">
             <div class="setting-row">
               <div>
-                <div class="setting-label">Color Theme</div>
-                <div class="setting-desc">Switch between Dark Studio and Light Mode</div>
+                <div class="setting-label">Theme</div>
+                <div class="setting-desc">Dark or Light</div>
               </div>
               <div class="segmented-control">
                 <button type="button" id="themeDarkBtn" class="seg-btn active">Dark</button>
@@ -252,31 +193,31 @@
 
             <div class="setting-row">
               <div>
-                <div class="setting-label">Editor Font Size</div>
-                <div class="setting-desc">Adjust code text readability (<span id="fontSizeVal">15</span>px)</div>
+                <div class="setting-label">Font Size (<span id="fontSizeVal">14</span>px)</div>
+                <div class="setting-desc">Editor text size</div>
               </div>
               <div class="stepper-control">
-                <button type="button" id="fontDecBtn" class="step-btn" aria-label="Decrease Font Size">−</button>
-                <span id="fontSizeDisplay" class="step-val">15px</span>
-                <button type="button" id="fontIncBtn" class="step-btn" aria-label="Increase Font Size">+</button>
+                <button type="button" id="fontDecBtn" class="step-btn">−</button>
+                <span id="fontSizeDisplay" class="step-val">14px</span>
+                <button type="button" id="fontIncBtn" class="step-btn">+</button>
               </div>
             </div>
 
             <div class="setting-row">
               <div>
                 <div class="setting-label">Tab Size</div>
-                <div class="setting-desc">Spaces per indentation level</div>
+                <div class="setting-desc">Spaces per tab</div>
               </div>
               <div class="segmented-control">
-                <button type="button" class="seg-btn tab-size-btn active" data-tab="2">2 Spaces</button>
-                <button type="button" class="seg-btn tab-size-btn" data-tab="4">4 Spaces</button>
+                <button type="button" class="seg-btn tab-size-btn active" data-tab="2">2</button>
+                <button type="button" class="seg-btn tab-size-btn" data-tab="4">4</button>
               </div>
             </div>
 
             <div class="setting-row">
               <div>
-                <div class="setting-label">Auto Save (IndexedDB)</div>
-                <div class="setting-desc">Automatically save edits to device storage</div>
+                <div class="setting-label">Auto Save</div>
+                <div class="setting-desc">Save automatically</div>
               </div>
               <label class="switch">
                 <input type="checkbox" id="autoSaveToggle" checked />
@@ -287,7 +228,7 @@
             <div class="setting-row">
               <div>
                 <div class="setting-label">Word Wrap</div>
-                <div class="setting-desc">Wrap long lines to fit mobile screen width</div>
+                <div class="setting-desc">Wrap long lines</div>
               </div>
               <label class="switch">
                 <input type="checkbox" id="wordWrapToggle" checked />
@@ -297,8 +238,8 @@
 
             <div class="setting-row">
               <div>
-                <div class="setting-label">Auto-Close Tags & Brackets</div>
-                <div class="setting-desc">Automatically insert closing &lt;/tag&gt;, }, and quotes</div>
+                <div class="setting-label">Auto-Close Tags</div>
+                <div class="setting-desc">Auto-close brackets &amp; tags</div>
               </div>
               <label class="switch">
                 <input type="checkbox" id="autoCloseToggle" checked />
@@ -308,8 +249,8 @@
 
             <div class="setting-row">
               <div>
-                <div class="setting-label">Live Preview Auto-Update</div>
-                <div class="setting-desc">Refresh preview automatically as you type</div>
+                <div class="setting-label">Live Preview</div>
+                <div class="setting-desc">Update preview while typing</div>
               </div>
               <label class="switch">
                 <input type="checkbox" id="livePreviewToggle" checked />
@@ -322,57 +263,40 @@
             <div class="setting-row">
               <div>
                 <div class="setting-label">Install App (PWA)</div>
-                <div class="setting-desc">Install RHN Code Studio on your Android home screen</div>
+                <div class="setting-desc">Add to Android home screen</div>
               </div>
               <button id="installPwaBtn" class="chip-btn accent" type="button">Install</button>
             </div>
             <div class="setting-row">
               <div>
-                <div class="setting-label">Reset Default Starter Project</div>
-                <div class="setting-desc">Create a fresh sample HTML/CSS/JS project</div>
+                <div class="setting-label">Sample Project</div>
+                <div class="setting-desc">Create fresh sample files</div>
               </div>
-              <button id="resetSampleBtn" class="chip-btn" type="button">Create Sample</button>
+              <button id="resetSampleBtn" class="chip-btn" type="button">Create</button>
             </div>
           </div>
         </div>
       </section>
     </main>
 
-    <!-- Bottom Mobile Navigation Bar -->
+    <!-- Compact Bottom Navigation -->
     <nav class="bottom-nav" aria-label="Primary Navigation">
       <button type="button" class="nav-item" data-view="files">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
-        </svg>
         <span>Files</span>
       </button>
-
       <button type="button" class="nav-item active" data-view="editor">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <polyline points="16 18 22 12 16 6"></polyline>
-          <polyline points="8 6 2 12 8 18"></polyline>
-        </svg>
         <span>Editor</span>
       </button>
-
       <button type="button" class="nav-item" data-view="preview">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <polygon points="5 3 19 12 5 21 5 3"></polygon>
-        </svg>
         <span>Preview</span>
       </button>
-
       <button type="button" class="nav-item" data-view="settings">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="12" cy="12" r="3"></circle>
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-        </svg>
         <span>Settings</span>
       </button>
     </nav>
   </div>
 
-  <!-- Custom Touch-Friendly Modal Dialog -->
+  <!-- Modal Dialog -->
   <div id="modalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
       <h3 id="modalTitle" class="modal-title">Action</h3>
@@ -385,10 +309,9 @@
     </div>
   </div>
 
-  <!-- Toast Notification -->
+  <!-- Toast -->
   <div id="toast" class="toast hidden" role="status"></div>
 
-  <!-- Main Application ES Module -->
   <script type="module" src="./script.js"></script>
 </body>
 </html>
