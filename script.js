@@ -29,11 +29,7 @@ const state = {
   deferredInstallPrompt: null
 };
 
-let editorView = null;
-let fallbackTextarea = null;
-let cmModules = null;
-let compartments = null;
-let setDiagnosticsEffect = null;
+let editorTextarea = null;
 let autoSaveTimer = null;
 let previewTimer = null;
 let lintTimer = null;
@@ -65,8 +61,7 @@ async function initApp() {
     state.currentProject.activeFile = firstKey || '';
   }
 
-  // Mount editable fallback immediately so typing never gets blocked
-  mountFallbackEditor();
+  mountDirectEditor();
   bindUIEvents();
   syncSettingsUI();
   renderProjectSelector();
@@ -75,20 +70,17 @@ async function initApp() {
   loadActiveFileIntoEditor();
   updateLivePreview();
   setSaveStatus('saved');
-
-  // Upgrade to CodeMirror 6 in background without blocking typing
-  upgradeToCodeMirror6();
 }
 
-function mountFallbackEditor() {
+function mountDirectEditor() {
   const container = document.getElementById('cmContainer');
   container.innerHTML = '';
 
   const ta = document.createElement('textarea');
-  ta.id = 'fallbackEditor';
+  ta.id = 'directCodeEditor';
   ta.className = 'fallback-editor-textarea';
   ta.spellcheck = false;
-  ta.autocapitalize = 'off';
+  ta.autocapitalize = 'none';
   ta.autocomplete = 'off';
   ta.autocorrect = 'off';
   ta.style.fontSize = `${state.settings.fontSize}px`;
@@ -101,201 +93,26 @@ function mountFallbackEditor() {
   });
 
   container.appendChild(ta);
-  fallbackTextarea = ta;
-}
-
-async function upgradeToCodeMirror6() {
-  try {
-    const [
-      cmState,
-      cmView,
-      cmCommands,
-      cmLang,
-      cmAuto,
-      cmSearch,
-      langHtml,
-      langCss,
-      langJs,
-      themeDark
-    ] = await Promise.all([
-      import('https://esm.sh/@codemirror/state@6.4.1'),
-      import('https://esm.sh/@codemirror/view@6.34.1'),
-      import('https://esm.sh/@codemirror/commands@6.7.1'),
-      import('https://esm.sh/@codemirror/language@6.10.3'),
-      import('https://esm.sh/@codemirror/autocomplete@6.18.3'),
-      import('https://esm.sh/@codemirror/search@6.5.8'),
-      import('https://esm.sh/@codemirror/lang-html@6.4.9'),
-      import('https://esm.sh/@codemirror/lang-css@6.3.1'),
-      import('https://esm.sh/@codemirror/lang-javascript@6.2.2'),
-      import('https://esm.sh/@codemirror/theme-one-dark@6.1.2')
-    ]);
-
-    cmModules = {
-      ...cmState,
-      ...cmView,
-      ...cmCommands,
-      ...cmLang,
-      ...cmAuto,
-      ...cmSearch,
-      langHtml,
-      langCss,
-      langJs,
-      themeDark
-    };
-
-    setDiagnosticsEffect = cmState.StateEffect.define();
-
-    const diagnosticLinesField = cmState.StateField.define({
-      create() {
-        return cmView.Decoration.none;
-      },
-      update(decorations, tr) {
-        decorations = decorations.map(tr.changes);
-        for (const effect of tr.effects) {
-          if (effect.is(setDiagnosticsEffect)) {
-            const items = effect.value || [];
-            const decos = [];
-            const seenLines = new Set();
-            for (const item of items) {
-              if (item.line >= 1 && item.line <= tr.state.doc.lines && !seenLines.has(item.line)) {
-                seenLines.add(item.line);
-                const lineInfo = tr.state.doc.line(item.line);
-                const cls = item.severity === 'error' ? 'cm-error-line' : 'cm-warn-line';
-                decos.push(cmView.Decoration.line({ attributes: { class: cls } }).range(lineInfo.from));
-              }
-            }
-            decorations = cmView.Decoration.set(decos, true);
-          }
-        }
-        return decorations;
-      },
-      provide: (f) => cmView.EditorView.decorations.from(f)
-    });
-
-    compartments = {
-      language: new cmState.Compartment(),
-      theme: new cmState.Compartment(),
-      tabSize: new cmState.Compartment(),
-      wordWrap: new cmState.Compartment(),
-      autoClose: new cmState.Compartment(),
-      fontSize: new cmState.Compartment()
-    };
-
-    const file = getActiveFileObj();
-    const initialDoc = fallbackTextarea ? fallbackTextarea.value : (file ? file.content : '');
-
-    const startState = cmState.EditorState.create({
-      doc: initialDoc,
-      extensions: [
-        cmView.lineNumbers(),
-        cmView.highlightActiveLineGutter(),
-        cmView.highlightActiveLine(),
-        cmCommands.history(),
-        cmLang.foldGutter(),
-        cmView.drawSelection(),
-        cmView.rectangularSelection(),
-        cmLang.indentOnInput(),
-        cmLang.bracketMatching(),
-        cmSearch.highlightSelectionMatches(),
-        cmAuto.autocompletion({ activateOnTyping: true }),
-        diagnosticLinesField,
-        cmView.keymap.of([
-          ...cmAuto.closeBracketsKeymap,
-          ...cmCommands.defaultKeymap,
-          ...cmSearch.searchKeymap,
-          ...cmCommands.historyKeymap,
-          ...cmLang.foldKeymap,
-          ...cmAuto.completionKeymap,
-          cmCommands.indentWithTab
-        ]),
-        compartments.language.of(getLanguageExtension(file ? file.language : 'html')),
-        compartments.theme.of(
-          state.settings.theme === 'dark'
-            ? themeDark.oneDark
-            : cmLang.syntaxHighlighting(cmLang.defaultHighlightStyle)
-        ),
-        compartments.tabSize.of([
-          cmState.EditorState.tabSize.of(state.settings.tabSize),
-          cmLang.indentUnit.of(' '.repeat(state.settings.tabSize))
-        ]),
-        compartments.wordWrap.of(state.settings.wordWrap ? cmView.EditorView.lineWrapping : []),
-        compartments.autoClose.of(getAutoCloseExtensions(state.settings.autoClose)),
-        compartments.fontSize.of(getFontSizeTheme(state.settings.fontSize)),
-        cmView.EditorView.updateListener.of((update) => {
-          if (update.docChanged && !isSyncingDoc) {
-            onCodeChanged(update.state.doc.toString());
-          }
-        })
-      ]
-    });
-
-    const container = document.getElementById('cmContainer');
-    container.innerHTML = '';
-    fallbackTextarea = null;
-
-    editorView = new cmView.EditorView({
-      state: startState,
-      parent: container
-    });
-
-    runDiagnosticsNow();
-  } catch (err) {
-    console.warn('Using fallback textarea editor:', err);
-  }
-}
-
-function getLanguageExtension(lang) {
-  if (!cmModules) return [];
-  if (lang === 'css') return cmModules.langCss.css();
-  if (lang === 'javascript') return cmModules.langJs.javascript();
-  return cmModules.langHtml.html({
-    matchClosingTags: true,
-    autoCloseTags: state.settings.autoClose
-  });
-}
-
-function getAutoCloseExtensions(enabled) {
-  if (!cmModules || !enabled) return [];
-  return [cmModules.closeBrackets(), cmModules.langHtml.autoCloseTags];
-}
-
-function getFontSizeTheme(px) {
-  if (!cmModules) return [];
-  return cmModules.EditorView.theme({
-    '&': { fontSize: `${px}px` },
-    '.cm-content': { fontSize: `${px}px`, lineHeight: '1.5' },
-    '.cm-gutters': { fontSize: `${Math.max(11, px - 2)}px` }
-  });
+  editorTextarea = ta;
 }
 
 function getEditorContent() {
-  if (editorView) return editorView.state.doc.toString();
-  if (fallbackTextarea) return fallbackTextarea.value;
+  if (editorTextarea) return editorTextarea.value;
   const file = getActiveFileObj();
   return file ? file.content : '';
 }
 
-function setEditorContent(newContent, lang = 'html') {
+function setEditorContent(newContent) {
   isSyncingDoc = true;
-  if (editorView && cmModules && compartments) {
-    editorView.dispatch({
-      changes: { from: 0, to: editorView.state.doc.length, insert: newContent },
-      effects: [
-        compartments.language.reconfigure(getLanguageExtension(lang)),
-        compartments.autoClose.reconfigure(getAutoCloseExtensions(state.settings.autoClose))
-      ]
-    });
-  } else if (fallbackTextarea) {
-    fallbackTextarea.value = newContent;
+  if (editorTextarea) {
+    editorTextarea.value = newContent;
   }
   isSyncingDoc = false;
 }
 
 function loadActiveFileIntoEditor() {
   const file = getActiveFileObj();
-  const newContent = file ? file.content : '';
-  const lang = file ? file.language : 'html';
-  setEditorContent(newContent, lang);
+  setEditorContent(file ? file.content : '');
   runDiagnosticsNow();
 }
 
@@ -309,7 +126,7 @@ function onCodeChanged(newContent) {
   clearTimeout(lintTimer);
   lintTimer = setTimeout(() => {
     runDiagnosticsNow();
-  }, 320);
+  }, 300);
 
   if (state.settings.livePreview) {
     clearTimeout(previewTimer);
@@ -322,7 +139,7 @@ function onCodeChanged(newContent) {
     clearTimeout(autoSaveTimer);
     autoSaveTimer = setTimeout(() => {
       persistCurrentProject();
-    }, 750);
+    }, 700);
   }
 }
 
@@ -336,15 +153,7 @@ function runDiagnosticsNow() {
 
   const currentCode = getEditorContent();
   file.content = currentCode;
-  const results = analyzeCode(currentCode, file.language, file.name);
-  state.diagnostics = results;
-
-  if (editorView && setDiagnosticsEffect) {
-    editorView.dispatch({
-      effects: setDiagnosticsEffect.of(results)
-    });
-  }
-
+  state.diagnostics = analyzeCode(currentCode, file.language, file.name);
   renderDiagnostics();
 }
 
@@ -408,7 +217,7 @@ function renderDiagnostics() {
       fixBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         const fixedCode = diag.quickFix.apply(getEditorContent());
-        setEditorContent(fixedCode, getActiveFileObj()?.language || 'html');
+        setEditorContent(fixedCode);
         onCodeChanged(fixedCode);
         runDiagnosticsNow();
         showToast('Quick Fix applied');
@@ -422,24 +231,14 @@ function renderDiagnostics() {
 
 function jumpToLine(lineNumber) {
   switchView('editor');
-  if (editorView && cmModules) {
-    const doc = editorView.state.doc;
-    const targetLine = Math.min(Math.max(1, lineNumber), doc.lines);
-    const lineInfo = doc.line(targetLine);
-    editorView.dispatch({
-      selection: { anchor: lineInfo.from },
-      effects: cmModules.EditorView.scrollIntoView(lineInfo.from, { y: 'center' })
-    });
-    editorView.focus();
-  } else if (fallbackTextarea) {
-    const lines = fallbackTextarea.value.split('\n');
-    let pos = 0;
-    for (let i = 0; i < Math.min(lineNumber - 1, lines.length); i++) {
-      pos += lines[i].length + 1;
-    }
-    fallbackTextarea.focus();
-    fallbackTextarea.setSelectionRange(pos, pos);
+  if (!editorTextarea) return;
+  const lines = editorTextarea.value.split('\n');
+  let pos = 0;
+  for (let i = 0; i < Math.min(lineNumber - 1, lines.length); i++) {
+    pos += lines[i].length + 1;
   }
+  editorTextarea.focus();
+  editorTextarea.setSelectionRange(pos, pos);
 }
 
 async function formatActiveFile() {
@@ -447,7 +246,7 @@ async function formatActiveFile() {
   if (!file) return;
 
   if (typeof window.prettier === 'undefined' || !window.prettierPlugins) {
-    showToast('Formatter unavailable offline');
+    showToast('Formatter unavailable');
     return;
   }
 
@@ -462,7 +261,7 @@ async function formatActiveFile() {
       tabWidth: state.settings.tabSize,
       singleQuote: file.language === 'javascript'
     });
-    setEditorContent(formatted, file.language);
+    setEditorContent(formatted);
     onCodeChanged(formatted);
     showToast('Code formatted');
   } catch (err) {
@@ -992,15 +791,6 @@ function applyTheme(theme) {
   if (metaTheme) {
     metaTheme.setAttribute('content', theme === 'dark' ? '#0b0d12' : '#f1f5f9');
   }
-  if (editorView && cmModules && compartments) {
-    editorView.dispatch({
-      effects: compartments.theme.reconfigure(
-        theme === 'dark'
-          ? cmModules.themeDark.oneDark
-          : cmModules.syntaxHighlighting(cmModules.defaultHighlightStyle)
-      )
-    });
-  }
 }
 
 function updateSetting(key, value) {
@@ -1009,36 +799,12 @@ function updateSetting(key, value) {
 
   if (key === 'theme') {
     applyTheme(value);
-  } else if (key === 'fontSize') {
-    if (editorView && compartments) {
-      editorView.dispatch({ effects: compartments.fontSize.reconfigure(getFontSizeTheme(value)) });
-    }
-    if (fallbackTextarea) fallbackTextarea.style.fontSize = `${value}px`;
-  } else if (key === 'tabSize') {
-    if (editorView && cmModules && compartments) {
-      editorView.dispatch({
-        effects: compartments.tabSize.reconfigure([
-          cmModules.EditorState.tabSize.of(value),
-          cmModules.indentUnit.of(' '.repeat(value))
-        ])
-      });
-    }
-    if (fallbackTextarea) fallbackTextarea.style.tabSize = String(value);
-  } else if (key === 'wordWrap') {
-    if (editorView && cmModules && compartments) {
-      editorView.dispatch({
-        effects: compartments.wordWrap.reconfigure(value ? cmModules.EditorView.lineWrapping : [])
-      });
-    }
-    if (fallbackTextarea) fallbackTextarea.style.whiteSpace = value ? 'pre-wrap' : 'pre';
-  } else if (key === 'autoClose' && editorView && compartments) {
-    const file = getActiveFileObj();
-    editorView.dispatch({
-      effects: [
-        compartments.autoClose.reconfigure(getAutoCloseExtensions(value)),
-        compartments.language.reconfigure(getLanguageExtension(file ? file.language : 'html'))
-      ]
-    });
+  } else if (key === 'fontSize' && editorTextarea) {
+    editorTextarea.style.fontSize = `${value}px`;
+  } else if (key === 'tabSize' && editorTextarea) {
+    editorTextarea.style.tabSize = String(value);
+  } else if (key === 'wordWrap' && editorTextarea) {
+    editorTextarea.style.whiteSpace = value ? 'pre-wrap' : 'pre';
   }
 
   syncSettingsUI();
@@ -1116,32 +882,23 @@ function bindUIEvents() {
   });
 
   document.getElementById('undoBtn').addEventListener('click', () => {
-    if (editorView && cmModules) {
-      cmModules.undo(editorView);
-      editorView.focus();
-    } else if (fallbackTextarea) {
+    if (editorTextarea) {
       document.execCommand('undo');
-      fallbackTextarea.focus();
+      onCodeChanged(editorTextarea.value);
+      editorTextarea.focus();
     }
   });
 
   document.getElementById('redoBtn').addEventListener('click', () => {
-    if (editorView && cmModules) {
-      cmModules.redo(editorView);
-      editorView.focus();
-    } else if (fallbackTextarea) {
+    if (editorTextarea) {
       document.execCommand('redo');
-      fallbackTextarea.focus();
+      onCodeChanged(editorTextarea.value);
+      editorTextarea.focus();
     }
   });
 
   document.getElementById('findBtn').addEventListener('click', () => {
-    if (editorView && cmModules) {
-      cmModules.openSearchPanel(editorView);
-      editorView.focus();
-    } else {
-      showToast('Use browser Find in page');
-    }
+    showToast('Use Chrome menu ⋮ -> Find in page');
   });
 
   document.getElementById('formatBtn').addEventListener('click', formatActiveFile);
@@ -1319,7 +1076,7 @@ function setupPWAInstallHandler() {
         await state.deferredInstallPrompt.userChoice;
         state.deferredInstallPrompt = null;
       } else {
-        showToast('Chrome ⋮ Menu → Install app');
+        showToast('Chrome ⋮ Menu -> Install app');
       }
     });
   }
